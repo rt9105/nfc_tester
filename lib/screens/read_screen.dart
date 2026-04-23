@@ -20,6 +20,7 @@ class _ReadScreenState extends State<ReadScreen> {
   Map<String, dynamic>? _parsedJson;
   String _errorMessage = '';
   bool _nfcAvailable = true;
+  final List<String> _logs = [];
 
   @override
   void initState() {
@@ -42,9 +43,37 @@ class _ReadScreenState extends State<ReadScreen> {
       _rawText = '';
       _parsedJson = null;
       _errorMessage = '';
+      _logs.clear();
     });
 
     await _nfcService.readTag(
+      onLog: (message) {
+        if (mounted) {
+          setState(() => _logs.add(message));
+        }
+      },
+      onRecoverableError: (warning) {
+        if (mounted) {
+          setState(() => _logs.add('⚠️ $warning'));
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: Text(warning),
+                duration: const Duration(seconds: 2),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+        }
+      },
+      onSessionInvalidated: (reason) {
+        if (mounted && _state == _ReadState.scanning) {
+          setState(() {
+            _logs.add('🛑 Session ended: $reason');
+            _state = _ReadState.idle;
+          });
+        }
+      },
       onResult: (rawText, parsedJson) {
         if (mounted) {
           setState(() {
@@ -67,7 +96,12 @@ class _ReadScreenState extends State<ReadScreen> {
 
   Future<void> _cancelScan() async {
     await _nfcService.stopSession();
-    if (mounted) setState(() => _state = _ReadState.idle);
+    if (mounted) {
+      setState(() {
+        _logs.add('🛑 Scan cancelled by user');
+        _state = _ReadState.idle;
+      });
+    }
   }
 
   void _reset() {
@@ -76,6 +110,7 @@ class _ReadScreenState extends State<ReadScreen> {
       _rawText = '';
       _parsedJson = null;
       _errorMessage = '';
+      _logs.clear();
     });
   }
 
@@ -152,6 +187,10 @@ class _ReadScreenState extends State<ReadScreen> {
           ),
           textAlign: TextAlign.center,
         ),
+        if (_logs.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          _buildLogPanel(colorScheme, textTheme),
+        ],
         const SizedBox(height: 40),
         SizedBox(
           width: double.infinity,
@@ -192,7 +231,9 @@ class _ReadScreenState extends State<ReadScreen> {
             color: colorScheme.onSurface.withValues(alpha: 0.6),
           ),
         ),
-        const SizedBox(height: 40),
+        const SizedBox(height: 24),
+        if (_logs.isNotEmpty) _buildLogPanel(colorScheme, textTheme),
+        const SizedBox(height: 24),
         OutlinedButton.icon(
           onPressed: _cancelScan,
           icon: const Icon(Icons.close),
@@ -364,6 +405,62 @@ class _ReadScreenState extends State<ReadScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildLogPanel(ColorScheme colorScheme, TextTheme textTheme) {
+    return Card(
+      elevation: 0,
+      color: colorScheme.surfaceContainerHighest,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.terminal, size: 16, color: colorScheme.onSurface.withValues(alpha: 0.5)),
+                const SizedBox(width: 6),
+                Text(
+                  'Live Log',
+                  style: textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurface.withValues(alpha: 0.6),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 160),
+              child: SingleChildScrollView(
+                reverse: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: _logs
+                      .map((log) => Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: Text(
+                              log,
+                              style: textTheme.bodySmall?.copyWith(
+                                fontFamily: 'monospace',
+                                fontSize: 11,
+                                color: log.contains('⚠️')
+                                    ? Colors.orange.shade700
+                                    : log.contains('🛑')
+                                        ? colorScheme.error
+                                        : colorScheme.onSurface.withValues(alpha: 0.7),
+                              ),
+                            ),
+                          ))
+                      .toList(),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

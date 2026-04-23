@@ -21,6 +21,7 @@ class _WriteScreenState extends State<WriteScreen> {
   String _statusMessage = '';
   bool _isValidJson = false;
   bool _nfcAvailable = true;
+  final List<String> _logs = [];
 
   @override
   void initState() {
@@ -59,10 +60,38 @@ class _WriteScreenState extends State<WriteScreen> {
     setState(() {
       _state = _WriteState.scanning;
       _statusMessage = 'Hold your device near an NFC tag...';
+      _logs.clear();
     });
 
     await _nfcService.writeTag(
       jsonText: text,
+      onLog: (message) {
+        if (mounted) {
+          setState(() => _logs.add(message));
+        }
+      },
+      onRecoverableError: (warning) {
+        if (mounted) {
+          setState(() => _logs.add('⚠️ $warning'));
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: Text(warning),
+                duration: const Duration(seconds: 2),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+        }
+      },
+      onSessionInvalidated: (reason) {
+        if (mounted && _state == _WriteState.scanning) {
+          setState(() {
+            _logs.add('🛑 Session ended: $reason');
+            _state = _WriteState.idle;
+          });
+        }
+      },
       onSuccess: () {
         if (mounted) {
           setState(() {
@@ -85,7 +114,10 @@ class _WriteScreenState extends State<WriteScreen> {
   Future<void> _cancelWrite() async {
     await _nfcService.stopSession();
     if (mounted) {
-      setState(() => _state = _WriteState.idle);
+      setState(() {
+        _logs.add('🛑 Write cancelled by user');
+        _state = _WriteState.idle;
+      });
     }
   }
 
@@ -94,6 +126,7 @@ class _WriteScreenState extends State<WriteScreen> {
       _state = _WriteState.idle;
       _errorMessage = '';
       _statusMessage = '';
+      _logs.clear();
     });
   }
 
@@ -147,6 +180,7 @@ class _WriteScreenState extends State<WriteScreen> {
                   const SizedBox(height: 24),
                   if (_state == _WriteState.scanning) ...[
                     _buildScanningCard(colorScheme, textTheme),
+                    if (_logs.isNotEmpty) ...[const SizedBox(height: 12), _buildLogPanel(colorScheme, textTheme)],
                   ] else if (_state == _WriteState.success) ...[
                     _buildResultCard(
                       colorScheme: colorScheme,
@@ -174,6 +208,7 @@ class _WriteScreenState extends State<WriteScreen> {
                       label: const Text('Try Again'),
                     ),
                   ] else ...[
+                    if (_logs.isNotEmpty) ...[_buildLogPanel(colorScheme, textTheme), const SizedBox(height: 16)],
                     _buildWriteButton(colorScheme),
                   ],
                   const SizedBox(height: 32),
@@ -244,6 +279,62 @@ class _WriteScreenState extends State<WriteScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildLogPanel(ColorScheme colorScheme, TextTheme textTheme) {
+    return Card(
+      elevation: 0,
+      color: colorScheme.surfaceContainerHighest,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.terminal, size: 16, color: colorScheme.onSurface.withValues(alpha: 0.5)),
+                const SizedBox(width: 6),
+                Text(
+                  'Live Log',
+                  style: textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurface.withValues(alpha: 0.6),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 160),
+              child: SingleChildScrollView(
+                reverse: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: _logs
+                      .map((log) => Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: Text(
+                              log,
+                              style: textTheme.bodySmall?.copyWith(
+                                fontFamily: 'monospace',
+                                fontSize: 11,
+                                color: log.contains('⚠️')
+                                    ? Colors.orange.shade700
+                                    : log.contains('🛑')
+                                        ? colorScheme.error
+                                        : colorScheme.onSurface.withValues(alpha: 0.7),
+                              ),
+                            ),
+                          ))
+                      .toList(),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
